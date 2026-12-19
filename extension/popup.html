@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Media Downloader</title>
+  <link rel="stylesheet" href="styles/common.css">
+  <link rel="stylesheet" href="styles/popup.css">
+</head>
+<body>
+  <header class="top">
+    <img src="icons/icon.svg" alt="" width="22" height="22">
+    <h1>Media Downloader</h1>
+    <button class="icon-btn" id="open-manager" title="Open download manager" aria-label="Open download manager"><span data-icon="list"></span></button>
+    <button class="icon-btn" id="open-settings" title="Settings" aria-label="Settings"><span data-icon="settings"></span></button>
+  </header>
+
+  <div id="banner"></div>
+
+  <section class="card page" id="page-card">
+    <div class="page-head">
+      <span class="chip" id="site-chip">Checking page…</span>
+    </div>
+    <div class="page-title" id="page-title"></div>
+    <div class="page-url muted small ellipsis" id="page-url"></div>
+
+    <div class="segmented" id="mode" role="group" aria-label="What to download">
+      <button data-mode="auto" aria-pressed="true" title="Pick the right tool for this site"><span data-icon="auto"></span>Auto</button>
+      <button data-mode="gallery" aria-pressed="false" title="Images, galleries and posts (gallery-dl)"><span data-icon="gallery"></span>Gallery</button>
+      <button data-mode="video" aria-pressed="false" title="Video (yt-dlp)"><span data-icon="video"></span>Video</button>
+      <button data-mode="audio" aria-pressed="false" title="Audio only (yt-dlp)"><span data-icon="audio"></span>Audio</button>
+      <button data-mode="gif" aria-pressed="false" title="Save as an animated GIF (downloads the clip, then converts it with ffmpeg)"><span data-icon="gif"></span>GIF</button>
+    </div>
+
+    <button class="btn primary big" id="download" disabled><span data-icon="download"></span><span id="download-label">Download</span></button>
+    <div class="save-to muted small" id="save-to"></div>
+  </section>
+
+  <section class="card not-web" id="not-web" hidden>
+    <span data-icon="inbox"></span>
+    <p>Open a web page to download from it, or paste links in the download manager.</p>
+  </section>
+
+  <section class="downloads">
+    <div class="section-head">
+      <h2>Downloads</h2>
+      <span class="muted small" id="summary"></span>
+    </div>
+    <div class="card compact" id="jobs"></div>
+    <button class="btn ghost full" id="manager-link">Open download manager <span data-icon="external"></span></button>
+  </section>
+
+  <script src="lib/settings.js"></script>
+  <script src="lib/host.js"></script>
+  <script src="lib/ui.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

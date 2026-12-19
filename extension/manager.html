@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Downloads · Media Downloader</title>
+  <link rel="icon" href="icons/icon.svg">
+  <link rel="stylesheet" href="styles/common.css">
+  <link rel="stylesheet" href="styles/manager.css">
+</head>
+<body>
+  <header class="appbar">
+    <div class="appbar-inner">
+      <img src="icons/icon.svg" alt="" width="28" height="28">
+      <h1>Media Downloader</h1>
+      <span class="chip" id="tools-chip" hidden></span>
+      <span class="spacer"></span>
+      <button class="btn" id="open-root"><span data-icon="folder"></span>Downloads folder</button>
+      <button class="btn" id="open-settings"><span data-icon="settings"></span>Settings</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="banner"></div>
+
+    <section class="card add" id="add-card">
+      <label for="links" class="add-label">Add downloads</label>
+      <textarea id="links" class="input" rows="3" spellcheck="false"
+        placeholder="Paste one or more links here, one per line. You can also drop links anywhere on this page."></textarea>
+      <div class="add-row">
+        <div class="segmented" id="mode" role="group" aria-label="What to download">
+          <button data-mode="auto" aria-pressed="true" title="Pick the right tool for each link">Auto</button>
+          <button data-mode="gallery" aria-pressed="false" title="Images, galleries and posts (gallery-dl)">Gallery</button>
+          <button data-mode="video" aria-pressed="false" title="Video (yt-dlp)">Video</button>
+          <button data-mode="audio" aria-pressed="false" title="Audio only (yt-dlp)">Audio</button>
+          <button data-mode="gif" aria-pressed="false" title="Save as an animated GIF">GIF</button>
+        </div>
+        <span class="spacer"></span>
+        <span class="muted small" id="link-count"></span>
+        <button class="btn" id="paste"><span data-icon="paste"></span>Paste</button>
+        <button class="btn primary" id="add" disabled><span data-icon="download"></span>Download</button>
+      </div>
+    </section>
+
+    <section class="toolbar">
+      <div class="tabs" role="tablist" id="tabs">
+        <button role="tab" data-filter="all" aria-selected="true">All <span class="count" id="c-all"></span></button>
+        <button role="tab" data-filter="active" aria-selected="false">Active <span class="count" id="c-active"></span></button>
+        <button role="tab" data-filter="done" aria-selected="false">Done <span class="count" id="c-done"></span></button>
+        <button role="tab" data-filter="failed" aria-selected="false">Failed <span class="count" id="c-failed"></span></button>
+      </div>
+      <input class="input search" id="search" type="search" placeholder="Filter by title or link">
+      <button class="btn" id="retry-failed" hidden><span data-icon="retry"></span>Retry failed</button>
+      <button class="btn" id="clear"><span data-icon="trash"></span>Clear finished</button>
+    </section>
+
+    <section class="card" id="jobs"></section>
+
+    <footer class="foot muted small" id="foot"></footer>
+  </main>
+
+  <dialog id="log-dialog">
+    <div class="dlg-head">
+      <strong id="log-title" class="ellipsis">Log</strong>
+      <span class="spacer"></span>
+      <button class="btn" id="log-copy">Copy</button>
+      <button class="btn" id="log-refresh"><span data-icon="retry"></span>Refresh</button>
+      <button class="icon-btn" id="log-close" aria-label="Close"><span data-icon="cancel"></span></button>
+    </div>
+    <pre id="log-body"></pre>
+  </dialog>
+
+  <div class="drop-hint" id="drop-hint"><div>Drop links to download</div></div>
+
+  <script src="lib/settings.js"></script>
+  <script src="lib/host.js"></script>
+  <script src="lib/ui.js"></script>
+  <script src="manager.js"></script>
+</body>
+</html>

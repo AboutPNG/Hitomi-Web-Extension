@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings · Media Downloader</title>
+  <link rel="icon" href="icons/icon.svg">
+  <link rel="stylesheet" href="styles/common.css">
+  <link rel="stylesheet" href="styles/options.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <img src="icons/icon.svg" alt="" width="34" height="34">
+      <div>
+        <h1>Settings</h1>
+        <div class="muted small">Changes save automatically.</div>
+      </div>
+      <span class="spacer"></span>
+      <a class="btn" href="manager.html" id="to-manager"><span data-icon="list"></span>Downloads</a>
+    </header>
+
+    <div id="banner"></div>
+
+    <form id="form" autocomplete="off">
+      <section class="card group">
+        <h2>Saving</h2>
+        <div class="row">
+          <label for="downloadDir">Download folder
+            <span class="hint">Galleries go in a folder per site (for example <em>pixiv/…</em>), videos in <em>Youtube/…</em> and so on.</span>
+          </label>
+          <div class="field inline">
+            <input class="input" id="downloadDir" name="downloadDir" type="text" spellcheck="false">
+            <button type="button" class="btn" id="open-dir" title="Open folder"><span data-icon="folder"></span></button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="defaultMode">Default download type
+            <span class="hint">Auto picks gallery-dl or yt-dlp based on the site.</span>
+          </label>
+          <select class="input" id="defaultMode" name="defaultMode">
+            <option value="auto">Auto</option>
+            <option value="gallery">Gallery (images &amp; posts)</option>
+            <option value="video">Video</option>
+            <option value="audio">Audio only</option>
+            <option value="gif">GIF</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="card group">
+        <h2>Speed &amp; queue</h2>
+        <div class="row">
+          <label for="maxConcurrent">Downloads at the same time</label>
+          <select class="input" id="maxConcurrent" name="maxConcurrent">
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+            <option value="4">4</option><option value="6">6</option><option value="8">8</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="rateLimit">Speed limit per download
+            <span class="hint">Leave empty for no limit. Examples: <em>500K</em>, <em>2M</em>.</span>
+          </label>
+          <input class="input" id="rateLimit" name="rateLimit" type="text" placeholder="No limit" pattern="^\s*(\d+(\.\d+)?\s*[KkMmGg]?)?\s*$">
+        </div>
+      </section>
+
+      <section class="card group">
+        <h2>Video &amp; audio</h2>
+        <div class="row">
+          <label for="videoQuality">Video quality
+            <span class="hint">The best version up to this height.</span>
+          </label>
+          <select class="input" id="videoQuality" name="videoQuality">
+            <option value="best">Best available</option>
+            <option value="2160">4K (2160p)</option>
+            <option value="1440">1440p</option>
+            <option value="1080">1080p</option>
+            <option value="720">720p</option>
+            <option value="480">480p</option>
+            <option value="360">360p</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="audioFormat">Audio format</label>
+          <select class="input" id="audioFormat" name="audioFormat">
+            <option value="mp3">MP3</option>
+            <option value="m4a">M4A (AAC)</option>
+            <option value="opus">Opus</option>
+            <option value="flac">FLAC</option>
+            <option value="best">Original (no conversion)</option>
+          </select>
+        </div>
+        <label class="check"><input type="checkbox" name="preferMp4" id="preferMp4">
+          <span>Prefer MP4<span class="hint">Plays everywhere. Turn off to allow WebM/MKV when it's higher quality.</span></span></label>
+        <label class="check"><input type="checkbox" name="embedMeta" id="embedMeta">
+          <span>Embed title, artist and thumbnail in the file</span></label>
+        <label class="check"><input type="checkbox" name="downloadPlaylist" id="downloadPlaylist">
+          <span>Download the whole playlist when a video link is part of one</span></label>
+      </section>
+
+      <section class="card group">
+        <h2>GIF</h2>
+        <p class="hint">“Save as GIF” downloads the clip, then converts it with ffmpeg. Works for videos on most sites, X/Reddit/Imgur “GIFs” (which are really videos) and Pixiv animations. GIFs get big fast, so smaller and shorter is better.</p>
+        <div class="row">
+          <label for="gifWidth">Width</label>
+          <select class="input" id="gifWidth" name="gifWidth">
+            <option value="320">320 px (small)</option>
+            <option value="480">480 px</option>
+            <option value="640">640 px</option>
+            <option value="800">800 px (large)</option>
+            <option value="original">Original size</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="gifFps">Frames per second
+            <span class="hint">Lower is smaller; 15 looks smooth for most clips.</span>
+          </label>
+          <select class="input" id="gifFps" name="gifFps">
+            <option value="10">10</option>
+            <option value="12">12</option>
+            <option value="15">15</option>
+            <option value="20">20</option>
+            <option value="24">24</option>
+            <option value="30">30</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="gifMaxSeconds">Maximum length
+            <span class="hint">Only the start of longer videos is converted.</span>
+          </label>
+          <select class="input" id="gifMaxSeconds" name="gifMaxSeconds">
+            <option value="0">Whole clip</option>
+            <option value="5">5 seconds</option>
+            <option value="10">10 seconds</option>
+            <option value="15">15 seconds</option>
+            <option value="30">30 seconds</option>
+            <option value="60">1 minute</option>
+          </select>
+        </div>
+        <label class="check"><input type="checkbox" name="gifKeepVideo" id="gifKeepVideo">
+          <span>Also keep the original video file</span></label>
+      </section>
+
+      <section class="card group">
+        <h2>Sites &amp; logins</h2>
+        <label class="check"><input type="checkbox" name="useCookies" id="useCookies">
+          <span>Use my browser logins
+            <span class="hint">Lets the downloaders read this browser's cookies, so private, age-restricted or members-only posts work on sites you're logged in to (Pixiv, Instagram, X, and so on). Cookies stay on this computer.</span>
+            <span class="hint" id="profile-hint"></span>
+          </span></label>
+      </section>
+
+      <section class="card group">
+        <h2>Behavior</h2>
+        <label class="check"><input type="checkbox" name="notify" id="notify">
+          <span>Show a notification when a download finishes or fails</span></label>
+        <label class="check"><input type="checkbox" name="contextMenus" id="contextMenus">
+          <span>Add “Download with Media Downloader” to the right-click menu</span></label>
+        <p class="hint">Keyboard shortcuts: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> downloads the current page, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> opens the popup. Change them in the browser's Add-ons page, under the gear menu → Manage Extension Shortcuts.</p>
+      </section>
+
+      <details class="card group advanced">
+        <summary><h2>Advanced</h2></summary>
+        <div class="row">
+          <label for="galleryArgs">Extra gallery-dl options
+            <span class="hint">Added to every gallery download, for example <em>--range 1-50</em>. Your <em>~/.config/gallery-dl/config.json</em> is also used.</span>
+          </label>
+          <input class="input mono" id="galleryArgs" name="galleryArgs" type="text" spellcheck="false">
+        </div>
+        <div class="row">
+          <label for="videoArgs">Extra yt-dlp options
+            <span class="hint">Added to every video/audio download, for example <em>--write-subs --sub-langs en</em>. Your <em>~/.config/yt-dlp/config</em> is also used.</span>
+          </label>
+          <input class="input mono" id="videoArgs" name="videoArgs" type="text" spellcheck="false">
+        </div>
+        <div class="row">
+          <span></span>
+          <button type="button" class="btn danger" id="reset">Reset all settings</button>
+        </div>
+      </details>
+    </form>
+
+    <section class="card group about">
+      <h2>About</h2>
+      <dl id="about">
+        <dt>Helper</dt><dd id="a-helper">Checking…</dd>
+        <dt>gallery-dl</dt><dd id="a-gdl">–</dd>
+        <dt>yt-dlp</dt><dd id="a-ytdl">–</dd>
+        <dt>ffmpeg</dt><dd id="a-ffmpeg">–</dd>
+        <dt>Download history</dt><dd id="a-state">–</dd>
+      </dl>
+      <p class="hint">Update <em>yt-dlp</em> and <em>gallery-dl</em> regularly with your package manager (for example <em>pacman</em>/<em>paru</em>, <em>apt</em>, <em>dnf</em>, or <em>pipx upgrade</em>). Sites change often, so keeping them current fixes most failures.</p>
+    </section>
+  </main>
+
+  <script src="lib/settings.js"></script>
+  <script src="lib/host.js"></script>
+  <script src="lib/ui.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

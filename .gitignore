@@ -1,0 +1,15 @@
+# Build artifacts
+dist/
+*.xpi
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# OS / editor files
+.DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
