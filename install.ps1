@@ -25,6 +25,9 @@ function Write-Ok($msg)   { Write-Host "  [OK] $msg" -ForegroundColor Green }
 function Write-Warn($msg) { Write-Host "  [!]  $msg" -ForegroundColor Yellow }
 
 function Find-Python {
+    # Windows PowerShell 5.1 turns native stderr into a terminating error when
+    # $ErrorActionPreference is Stop and stderr is redirected; probe quietly.
+    $ErrorActionPreference = "Continue"
     $candidates = @()
     $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
     if ($pyLauncher) {
@@ -38,6 +41,16 @@ function Find-Python {
         if ($cmd -and $cmd.Source -notmatch "WindowsApps") {
             $candidates += $cmd.Source
         }
+    }
+    # A winget/python.org install doesn't add python.exe to PATH by default.
+    foreach ($base in @("$env:LOCALAPPDATA\Programs\Python", $env:ProgramFiles)) {
+        if (-not $base -or -not (Test-Path $base)) { continue }
+        Get-ChildItem -Path $base -Directory -Filter "Python3*" -ErrorAction SilentlyContinue |
+            Sort-Object { [int]($_.Name -replace '\D', '') } -Descending |
+            ForEach-Object {
+                $p = Join-Path $_.FullName "python.exe"
+                if (Test-Path $p) { $candidates += $p }
+            }
     }
     foreach ($exe in ($candidates | Select-Object -Unique)) {
         if (-not (Test-Path $exe)) { continue }
@@ -56,6 +69,8 @@ function Has-Command($cmdName) {
 }
 
 function Test-PythonModule($pythonExe, $module) {
+    # A missing module prints a traceback to stderr; see Find-Python.
+    $ErrorActionPreference = "Continue"
     & $pythonExe -c "import $module" 2>$null | Out-Null
     return $LASTEXITCODE -eq 0
 }
