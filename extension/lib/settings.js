@@ -14,6 +14,7 @@ const SETTING_DEFAULTS = {
   gifMaxSeconds: 0,         // 0 = whole clip
   gifKeepVideo: false,
   maxConcurrent: 2,
+  playlistParallel: 3,      // playlist items downloaded at the same time
   rateLimit: "",            // e.g. 2M, 500K
   notify: true,
   contextMenus: true,
@@ -43,6 +44,7 @@ function jobOptions(s) {
     audioFormat: s.audioFormat,
     embedMeta: s.embedMeta,
     downloadPlaylist: s.downloadPlaylist,
+    playlistParallel: s.playlistParallel,
     gifWidth: s.gifWidth,
     gifFps: s.gifFps,
     gifMaxSeconds: s.gifMaxSeconds,

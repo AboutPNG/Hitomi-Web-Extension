@@ -148,7 +148,9 @@ async function notifyFinished(jobs) {
       browser.notifications.create(`job:${j.id}`, {
         type: "basic",
         iconUrl: "icons/icon-96.png",
-        title: j.state === "done" ? "Download finished" : "Download failed",
+        title: j.mode === "convert"
+          ? (j.state === "done" ? "Conversion finished" : "Conversion failed")
+          : (j.state === "done" ? "Download finished" : "Download failed"),
         message: `${j.title || j.url}\n${j.message || ""}`.slice(0, 300),
       });
     }

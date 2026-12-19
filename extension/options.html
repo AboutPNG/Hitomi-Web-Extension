@@ -58,6 +58,15 @@
           </select>
         </div>
         <div class="row">
+          <label for="playlistParallel">Playlist videos at the same time
+            <span class="hint">A playlist stays one download but fetches this many videos at once. Use 1 if a site starts refusing requests.</span>
+          </label>
+          <select class="input" id="playlistParallel" name="playlistParallel">
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+            <option value="4">4</option><option value="6">6</option><option value="8">8</option>
+          </select>
+        </div>
+        <div class="row">
           <label for="rateLimit">Speed limit per download
             <span class="hint">Leave empty for no limit. Examples: <em>500K</em>, <em>2M</em>.</span>
           </label>

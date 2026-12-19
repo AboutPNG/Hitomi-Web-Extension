@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Media Downloader",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Download galleries, images, videos and audio from 1000+ sites with gallery-dl and yt-dlp.",
   "icons": {
     "48": "icons/icon-48.png",

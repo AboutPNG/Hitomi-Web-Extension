@@ -90,6 +90,14 @@ doesn't stop them, and the queue continues when you come back.
   Right-click a video, a link or a page for "Save … as a GIF".
 - **Download manager** (list icon in the popup): paste many links at once, drop
   links onto the page, filter, retry, cancel, open folders, view logs.
+- **Faster playlists:** a playlist, channel or album shows as one download but
+  fetches several videos at once (3 by default; Settings → Speed & queue →
+  "Playlist videos at the same time"). Set it to 1 if a site starts refusing
+  requests.
+- **Convert:** the ⇄ button on a finished download converts its files with
+  ffmpeg to MP3, M4A, Opus, FLAC, WAV, MP4, MKV, WebM or GIF. Streams that
+  already fit the new format are copied instead of re-encoded, so MP4 → MKV
+  takes seconds. The originals are kept unless you untick "Keep the original files".
 - **Right-click menu:** "Media Downloader" on any page, link, image or video.
 - **Keyboard:** `Alt+Shift+D` downloads the current page, `Alt+Shift+M` opens the popup.
 - **Settings:** download folder, quality, MP4 preference, audio format,

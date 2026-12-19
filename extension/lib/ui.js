@@ -21,6 +21,7 @@ const ICONS = {
   external: '<path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
   inbox: '<path d="M4 13.5 6.5 5h11l2.5 8.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 13.5h4.5l1 2h5l1-2H20"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  convert: '<path d="M4 8.5h14l-3.5-3.5M20 15.5H6l3.5 3.5"/>',
 };
 
 function icon(name, extraClass = "") {
@@ -108,7 +109,8 @@ function shortUrl(url) {
   }
 }
 
-const MODE_LABEL = { gallery: "Gallery", video: "Video", audio: "Audio", gif: "GIF", auto: "Auto" };
+const MODE_LABEL = { gallery: "Gallery", video: "Video", audio: "Audio", gif: "GIF", auto: "Auto", convert: "Convert" };
+const CONVERTIBLE = /\.(mp4|webm|mkv|mov|m4v|avi|flv|gifv?|mp3|m4a|ogg|oga|opus|flac|wav|aac|wma)$/i;
 const isConverting = (j) => /^Converting/.test(j.message || "");
 const STATE_LABEL = {
   queued: "Queued", starting: "Starting", running: "Downloading", done: "Done",
@@ -121,6 +123,13 @@ const isFailed = (j) => j.state === "error" || j.state === "interrupted" || j.st
 function statusLine(job) {
   const parts = [];
   if (isActive(job)) {
+    if (job.parallel > 1 && job.items) {
+      // a playlist split over several downloader processes
+      parts.push(`${job.item || 0}/${job.items} done`, `${job.parallel} at a time`);
+      if (job.percent != null) parts.push(`${Math.floor(job.percent)}%`);
+      if (job.speed) parts.push(fmtSpeed(job.speed));
+      return parts.join(" · ");
+    }
     if (job.items > 1) parts.push(`Item ${job.item}/${job.items}`);
     if (isConverting(job)) {
       parts.push(job.percent != null ? `${job.message} · ${Math.floor(job.percent)}%` : job.message);
@@ -146,6 +155,7 @@ function stateChip(job) {
     error: "red", interrupted: "amber", cancelled: "",
   }[job.state] || "";
   let label = STATE_LABEL[job.state] || job.state;
+  if (job.mode === "convert" && job.state === "running") label = "Converting";
   if (job.state === "done" && /with errors/i.test(job.message || "")) {
     return el("span", { class: "chip amber" }, "Partly done");
   }
@@ -253,7 +263,12 @@ function renderJob(job, actions, { compact = false } = {}) {
       if (!compact && job.files === 1 && actions.openFile) add("file", "Open file", actions.openFile);
       add("folder", "Open folder", actions.open);
     }
-    if (job.state !== "done" || !compact) add("retry", job.state === "done" ? "Download again (only new files)" : "Retry", actions.retry);
+    if (!compact && actions.convert && job.state === "done" && job.files &&
+        (job.mode !== "gallery" || (job.lastFiles || []).some((f) => CONVERTIBLE.test(f)))) {
+      add("convert", "Convert to another format", actions.convert);
+    }
+    const again = job.mode === "convert" ? "Convert again" : "Download again (only new files)";
+    if (job.state !== "done" || !compact) add("retry", job.state === "done" ? again : "Retry", actions.retry);
     if (!compact) {
       add("log", "Show log", actions.log);
       add("trash", "Remove from list (keeps the files)", actions.remove, "danger");

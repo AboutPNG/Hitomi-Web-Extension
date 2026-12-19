@@ -91,7 +91,7 @@ function matchesFilter(j) {
   return true;
 }
 
-const actions = { ...jobActions(host, { onLog: openLog }), thumb: getLocalThumb };
+const actions = { ...jobActions(host, { onLog: openLog }), thumb: getLocalThumb, convert: openConvert };
 
 function renderJobs() {
   const counts = {
@@ -161,6 +161,82 @@ $("log-refresh").addEventListener("click", refreshLog);
 $("log-copy").addEventListener("click", async () => {
   await navigator.clipboard.writeText($("log-body").textContent);
   toast("Log copied");
+});
+
+/* ---------- convert dialog ---------- */
+
+let convertJob = null;
+let convertFmt = "mp3";
+let convertCount = 0;
+
+function setConvertFormat(fmt) {
+  convertFmt = fmt;
+  for (const b of $("convert-dialog").querySelectorAll("button[data-fmt]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.fmt === fmt));
+  }
+  const hints = {
+    mp3: "Plays everywhere. Highest-quality VBR.",
+    m4a: "AAC audio. Good for Apple devices.",
+    opus: "Smallest files at the same quality.",
+    flac: "Lossless copy of the audio track. Large files.",
+    wav: "Uncompressed. Very large files.",
+    mp4: "Plays everywhere. Copied without re-encoding when the codecs already fit.",
+    mkv: "Copies the streams into MKV without re-encoding. Fast.",
+    webm: "VP9 + Opus. Re-encoding can be slow.",
+    gif: "Animated GIF using your GIF settings. No sound.",
+  };
+  $("convert-hint").textContent = hints[fmt] || "";
+  $("convert-go").disabled = !convertCount;
+  $("convert-go").lastChild.textContent = `Convert to ${fmt.toUpperCase()}`;
+}
+
+async function openConvert(job) {
+  convertJob = job;
+  convertCount = 0;
+  $("convert-title").textContent = `Convert · ${job.title || shortUrl(job.url)}`;
+  $("convert-files").textContent = "Looking for files…";
+  // keep the last format picked; GIF downloads most often go to MP4
+  setConvertFormat(job.mode === "gif" && convertFmt === "gif" ? "mp4" : convertFmt);
+  $("convert-dialog").showModal();
+  try {
+    const info = await host.request("convertInfo", { job: job.id });
+    if (convertJob !== job) return;
+    convertCount = info.count;
+    if (!info.ffmpeg) {
+      $("convert-files").textContent = "ffmpeg isn't installed, so files can't be converted. Run the installer again to add it.";
+      convertCount = 0;
+    } else if (!info.count) {
+      $("convert-files").textContent = "No video or audio files found for this download. They may have been moved or deleted.";
+    } else {
+      const more = info.count > info.files.length ? ` and ${info.count - info.files.length} more` : "";
+      $("convert-files").textContent = `${info.count} file${info.count === 1 ? "" : "s"}: ${info.files.join(", ")}${more}`;
+    }
+  } catch (e) {
+    $("convert-files").textContent = /Unknown command/.test(e.message)
+      ? "The helper is out of date. Run the installer again to update it."
+      : e.message;
+  }
+  setConvertFormat(convertFmt);
+}
+
+$("convert-dialog").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-fmt]");
+  if (b) setConvertFormat(b.dataset.fmt);
+});
+$("convert-dialog").addEventListener("close", () => { convertJob = null; });
+$("convert-close").addEventListener("click", () => $("convert-dialog").close());
+$("convert-cancel").addEventListener("click", () => $("convert-dialog").close());
+$("convert-go").addEventListener("click", async () => {
+  if (!convertJob) return;
+  $("convert-go").disabled = true;
+  try {
+    await host.request("convert", { job: convertJob.id, format: convertFmt, keep: $("convert-keep").checked });
+    toast(`Converting ${convertCount} file${convertCount === 1 ? "" : "s"} to ${convertFmt.toUpperCase()}`);
+    $("convert-dialog").close();
+  } catch (e) {
+    toast(e.message, { error: true, ms: 5000 });
+    $("convert-go").disabled = false;
+  }
 });
 
 /* ---------- header / footer ---------- */
