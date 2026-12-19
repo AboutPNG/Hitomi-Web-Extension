@@ -121,11 +121,17 @@ Write-Step "Checking requirements"
 $MissingPip = @()
 $MissingWinget = @()
 
-if ((Has-Command "yt-dlp") -or (Test-PythonModule $Python.Path "yt_dlp")) {
+# yt-dlp[default] includes yt-dlp-ejs, the YouTube challenge solver deno runs.
+$PyHasYtDlp = Test-PythonModule $Python.Path "yt_dlp"
+if ((Has-Command "yt-dlp") -or $PyHasYtDlp) {
     Write-Ok "yt-dlp"
+    if ($PyHasYtDlp -and -not (Test-PythonModule $Python.Path "yt_dlp_ejs")) {
+        Write-Warn "yt-dlp-ejs missing (YouTube challenge solver; without it YouTube offers only images)"
+        $MissingPip += "yt-dlp[default]"
+    }
 } else {
     Write-Warn "yt-dlp missing"
-    $MissingPip += "yt-dlp"
+    $MissingPip += "yt-dlp[default]"
 }
 
 if ((Has-Command "gallery-dl") -or (Test-PythonModule $Python.Path "gallery_dl")) {

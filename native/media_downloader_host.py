@@ -188,6 +188,27 @@ def tool_cmd(exe, module):
     return [found] if found else [PY, "-m", module]
 
 
+def ytdlp_ejs_args(cmd):
+    """Let yt-dlp fetch its YouTube challenge solver when it isn't installed.
+
+    A plain `pip install yt-dlp` lacks the yt-dlp-ejs package, so even with deno
+    installed YouTube only offers images. Only done for the module we can
+    inspect; official yt-dlp executables already bundle the solver.
+    """
+    if cmd[:2] != [PY, "-m"]:
+        return []
+    try:
+        import importlib.util
+        if importlib.util.find_spec("yt_dlp_ejs") is not None:
+            return []
+        from yt_dlp import version as yv
+        if tuple(int(x) for x in yv.__version__.split(".")[:3]) < (2025, 11, 12):
+            return []  # --remote-components doesn't exist yet
+    except Exception:  # noqa: BLE001
+        return []
+    return ["--remote-components", "ejs:github"]
+
+
 def load_config():
     cfg = read_json(CONFIG_FILE, {}) or {}
     try:
@@ -781,6 +802,7 @@ def build_command(job):
         cmd += ["--cookies-from-browser", cookies]
     if rate:
         cmd += ["--limit-rate", rate]
+    cmd += ytdlp_ejs_args(cmd)
     cmd += _split_args(o.get("videoArgs") or "")
     return cmd + ["--", url], base
 
