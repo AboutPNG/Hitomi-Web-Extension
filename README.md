@@ -53,7 +53,7 @@ doesn't stop them, and the queue continues when you come back.
    **Debian / Ubuntu / Fedora (or any distro via pipx):**
    Install `python3`, `ffmpeg`, and `deno` using your package manager, then:
    ```bash
-   pipx install yt-dlp
+   pipx install "yt-dlp[default]"
    pipx install gallery-dl
    ```
 
