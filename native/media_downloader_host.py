@@ -17,6 +17,7 @@ browser at all) can share one download queue.
 import base64
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -34,7 +35,7 @@ if IS_WIN:
 else:
     import fcntl
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 HOST_NAME = "media_downloader_host"
 
 
@@ -448,7 +449,7 @@ def cookies_spec():
 
 # --------------------------------------------------------------------------- jobs
 
-def new_job(url, mode, opts, title=None, detected=None, source=None):
+def new_job(url, mode, opts, title=None, detected=None, source=None, extra=None):
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
     # sortable to the nanosecond, so jobs added together start in the order they were added
     now_ns = time.time_ns()
@@ -461,6 +462,7 @@ def new_job(url, mode, opts, title=None, detected=None, source=None):
         "site": (detected or {}).get("label"),
         "source": source or mode,  # tool family that downloads it (gif jobs: gallery or video)
     }
+    job.update(extra or {})
     write_json(d / "job.json", job)
     write_json(d / "status.json", {"state": "queued", "message": "Waiting for a free slot…"})
     return jid
@@ -616,6 +618,7 @@ def job_snapshot(d):
         "state": st.get("state", "queued"), "message": st.get("message"),
         "percent": st.get("percent"), "downloaded": st.get("downloaded"), "total": st.get("total"),
         "speed": st.get("speed"), "eta": st.get("eta"), "item": st.get("item"), "items": st.get("items"),
+        "parallel": st.get("parallel"),
         "files": st.get("file_count", 0), "skipped": st.get("skipped", 0),
         "lastFiles": [os.path.basename(f) for f in st.get("last_files", [])[-3:]],
         "folder": st.get("folder"), "thumbnail": st.get("thumbnail"),
@@ -922,16 +925,64 @@ class OutputParser:
 
 
 GIF_SOURCES = (".mp4", ".webm", ".mkv", ".mov", ".m4v", ".avi", ".flv", ".gifv")
+CONVERTIBLE_EXT = tuple(sorted(set(GIF_SOURCES + MEDIA_EXT + (".gif", ".wma")) - {".m3u8", ".mpd"}))
+
+# Target format -> kind of output.
+CONVERT_FORMATS = {
+    "mp3": "audio", "m4a": "audio", "opus": "audio", "flac": "audio", "wav": "audio",
+    "mp4": "video", "mkv": "video", "webm": "video", "gif": "gif",
+}
+AUDIO_ENCODE = {
+    "mp3": ["-c:a", "libmp3lame", "-q:a", "0", "-id3v2_version", "3"],
+    "m4a": ["-c:a", "aac", "-b:a", "192k"],
+    "opus": ["-c:a", "libopus", "-b:a", "160k"],
+    "flac": ["-c:a", "flac"],
+    "wav": ["-c:a", "pcm_s16le"],
+    "mp4": ["-c:a", "aac", "-b:a", "192k"],
+    "webm": ["-c:a", "libopus", "-b:a", "128k"],
+}
+VIDEO_ENCODE = {
+    # even width/height: yuv420p H.264 refuses odd sizes (GIFs often have them)
+    "mp4": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"],
+    "webm": ["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-row-mt", "1",
+             "-deadline", "good", "-cpu-used", "4"],
+}
+# Streams already in these codecs are copied, not re-encoded: much faster and lossless.
+COPY_OK = {
+    "mp4": ({"h264", "hevc"}, {"aac", "mp3", "alac"}),
+    "webm": ({"vp8", "vp9", "av1"}, {"opus", "vorbis"}),
+}
+
+
+def probe_media(path):
+    """Duration and main stream codecs of a media file (cover art doesn't count as video)."""
+    info = {"duration": None, "video": None, "audio": None}
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration:stream=codec_type,codec_name:stream_disposition=attached_pic",
+             "-of", "json", path],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            **_nowindow_kwargs())
+        data = json.loads(out.stdout or "{}")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return info
+    try:
+        info["duration"] = float((data.get("format") or {}).get("duration"))
+    except (TypeError, ValueError):
+        pass
+    for s in data.get("streams") or []:
+        kind = s.get("codec_type")
+        if kind == "video" and not (s.get("disposition") or {}).get("attached_pic") and not info["video"]:
+            info["video"] = s.get("codec_name") or "unknown"
+        elif kind == "audio" and not info["audio"]:
+            info["audio"] = s.get("codec_name") or "unknown"
+    return info
 
 
 def probe_duration(path):
-    try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path],
-            capture_output=True, text=True, timeout=30, **_nowindow_kwargs())
-        return float(out.stdout.strip())
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+    return probe_media(path)["duration"]
 
 
 def gif_filter(o):
@@ -946,9 +997,40 @@ def gif_filter(o):
             "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle")
 
 
-def convert_to_gif(path, o, holder, log, report):
+def run_ffmpeg(cmd, duration, holder, log, report):
+    """Runs an ffmpeg command whose last argument is the output file. Returns the exit code."""
+    cmd = cmd[:-1] + ["-progress", "pipe:1", "-nostats", cmd[-1]]
+    log.write("$ " + _fmt_cmd(cmd) + "\n")
+    log.flush()
+    try:
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
+                             text=True, encoding="utf-8", errors="replace", **_popen_kwargs())
+    except OSError as e:
+        log.write(f"Could not run ffmpeg: {e}\n")
+        return -1
+    holder["procs"].append(p)
+    for line in p.stdout:
+        if line.startswith("out_time_us=") and duration:
+            us = _num(line.split("=", 1)[1])
+            if us is not None and us >= 0:
+                report(min(99.0, round(us / 1e6 * 100 / duration, 1)))
+    rc = p.wait()
+    log.write(f"[ffmpeg exit code {rc}]\n")
+    log.flush()
+    return rc
+
+
+def _remove_quietly(path):
+    try:
+        if path and os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def convert_to_gif(path, o, holder, log, report, out=None):
     """Converts one video file to GIF. Returns the GIF path, or None on failure."""
-    out = os.path.splitext(path)[0] + ".gif"
+    out = out or os.path.splitext(path)[0] + ".gif"
     duration = probe_duration(path)
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", path]
     try:
@@ -958,31 +1040,301 @@ def convert_to_gif(path, o, holder, log, report):
     if limit > 0:
         cmd += ["-t", str(limit)]
         duration = min(duration, limit) if duration else limit
-    cmd += ["-vf", gif_filter(o), "-loop", "0", "-progress", "pipe:1", "-nostats", out]
+    cmd += ["-vf", gif_filter(o), "-loop", "0", out]
+    rc = run_ffmpeg(cmd, duration, holder, log, report)
+    if rc != 0 or not os.path.exists(out):
+        _remove_quietly(out)
+        return None
+    if not o.get("gifKeepVideo", False):
+        _remove_quietly(path)
+    return out
+
+
+def convert_output_path(src, fmt):
+    stem = os.path.splitext(src)[0]
+    out = f"{stem}.{fmt}"
+    n = 1
+    while os.path.exists(out):
+        out = f"{stem} ({n}).{fmt}"
+        n += 1
+    return out
+
+
+def convert_command(src, out, fmt, info):
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", src]
+    if CONVERT_FORMATS[fmt] == "audio":
+        return cmd + ["-map", "0:a:0", "-vn", "-map_metadata", "0"] + AUDIO_ENCODE[fmt] + [out]
+    # 0:V = real video streams, skipping embedded cover art
+    cmd += ["-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0"]
+    if fmt == "mkv":
+        return cmd + ["-c", "copy", out]
+    v_ok, a_ok = COPY_OK[fmt]
+    cmd += ["-c:v", "copy"] if info["video"] in v_ok else VIDEO_ENCODE[fmt]
+    if info["audio"]:
+        cmd += ["-c:a", "copy"] if info["audio"] in a_ok else AUDIO_ENCODE[fmt]
+    if fmt == "mp4":
+        cmd += ["-movflags", "+faststart"]
+    return cmd + [out]
+
+
+def run_convert_job(job_dir, job, holder, log, cancel_flag):
+    o = job.get("opts") or {}
+    fmt = o.get("format")
+    label = str(fmt or "").upper()
+    keep = o.get("keepOriginal", True)
+    srcs = list(job.get("inputs") or [])
+    n = len(srcs)
+    done, failed, reasons, skipped = [], [], [], 0
+
+    def cancelled():
+        if cancel_flag.exists():
+            holder["cancel"] = True
+        return holder["cancel"]
+
+    if fmt not in CONVERT_FORMATS:
+        reasons.append(f"Unknown format: {fmt}")
+        failed = srcs
+    elif not shutil.which("ffmpeg"):
+        reasons.append("ffmpeg isn't installed, so files can't be converted.")
+        failed = srcs
+    else:
+        for i, src in enumerate(srcs, 1):
+            if cancelled():
+                break
+            name = os.path.basename(src)
+
+            def report(pct, i=i):
+                update_status(job_dir, percent=round(((i - 1) + pct / 100.0) * 100.0 / n, 1),
+                              message=f"Converting to {label}", item=i, items=n if n > 1 else None,
+                              speed=None, eta=None)
+
+            if not os.path.isfile(src):
+                log.write(f"Missing, skipped: {src}\n")
+                reasons.append(f"{name} no longer exists.")
+                failed.append(src)
+                continue
+            if src.lower().endswith("." + fmt):
+                log.write(f"Already {label}, skipped: {src}\n")
+                skipped += 1
+                continue
+            report(0.0)
+            info = probe_media(src)
+            out = convert_output_path(src, fmt)
+            kind = CONVERT_FORMATS[fmt]
+            if kind == "audio" and not info["audio"]:
+                reasons.append(f"{name} has no audio track.")
+            elif kind != "audio" and not info["video"]:
+                reasons.append(f"{name} has no video, so it can't become {label}.")
+            elif kind == "gif":
+                if convert_to_gif(src, dict(o, gifKeepVideo=True), holder, log, report, out=out):
+                    done.append(out)
+                elif not cancelled():
+                    reasons.append(f"ffmpeg couldn't convert {name}. See log.")
+            else:
+                rc = run_ffmpeg(convert_command(src, out, fmt, info), info["duration"], holder, log, report)
+                if rc == 0 and os.path.isfile(out) and os.path.getsize(out) > 0:
+                    done.append(out)
+                else:
+                    _remove_quietly(out)
+                    if not cancelled():
+                        reasons.append(f"ffmpeg couldn't convert {name}. See log.")
+            if done and done[-1] == out:
+                if not keep:
+                    _remove_quietly(src)
+                update_status(job_dir, file_count=len(done), last_files=done[-5:], first_file=done[0],
+                              folder=os.path.dirname(out))
+            elif cancelled():
+                break
+            else:
+                failed.append(src)
+
+    write_json(job_dir / "files.json", done)
+    final = {"finished": time.time(), "speed": None, "eta": None, "file_count": len(done),
+             "last_files": done[-5:]}
+    if done:
+        final.update(first_file=done[0], folder=os.path.dirname(done[-1]))
+    k = len(done)
+    if holder["cancel"]:
+        final.update(state="cancelled", message="Cancelled")
+    elif failed and done:
+        final.update(state="done", percent=100.0,
+                     message=f"Done with errors · {k} converted, {len(failed)} failed. See log.")
+    elif failed:
+        final.update(state="error", message=reasons[-1] if reasons else "Conversion failed. See log.")
+    elif done:
+        final.update(state="done", percent=100.0,
+                     message=f"Done · {k} file{'s' if k != 1 else ''} converted to {label}")
+    else:
+        final.update(state="done", percent=100.0, message=f"Nothing to do · already {label}")
+    log.write(f"[converted {k}, failed {len(failed)}, skipped {skipped}]\n")
+    log.close()
+    update_status(job_dir, **final)
+    if done and not holder["cancel"]:
+        try:
+            generate_thumbnail(job_dir)
+        except Exception:  # noqa: BLE001
+            pass
+    schedule()
+    return 0
+
+
+# --------------------------------------------------------------------------- parallel playlists
+
+# Extractor names that usually mean a playlist, channel, album, etc. rather than one video.
+COLLECTION_HINT = re.compile(
+    r"tab|playlist|channel|user|album|set|collection|series|season|show|search|feed|"
+    r"favou?rites|likes|mix|list|artist|program", re.I)
+PLAYLIST_ARGS = {"-I", "--playlist-items", "--playlist-start", "--playlist-end",
+                 "--playlist-random", "--playlist-reverse", "--lazy-playlist"}
+
+
+def playlist_parallel(job):
+    """How many items of a playlist to download at once (1 = don't split)."""
+    if (job.get("source") or job["mode"]) == "gallery":
+        return 1
+    o = job.get("opts") or {}
+    try:
+        n = max(1, min(8, int(o.get("playlistParallel", 3))))
+    except (TypeError, ValueError):
+        n = 1
+    if n < 2:
+        return 1
+    for a in _split_args(o.get("videoArgs") or ""):
+        if a.split("=", 1)[0] in PLAYLIST_ARGS:
+            return 1  # the user picks playlist items themselves
+    if not (o.get("downloadPlaylist") or COLLECTION_HINT.search(job.get("site") or "")):
+        return 1  # a single video: skip the extra playlist lookup
+    return n
+
+
+def probe_playlist(job, holder, log, env):
+    """(entry count, playlist title) if the URL is a playlist, else None."""
+    o = job.get("opts") or {}
+    cmd = tool_cmd("yt-dlp", "yt_dlp") + ["--flat-playlist", "-J", "--no-warnings"]
+    if not o.get("downloadPlaylist", False):
+        cmd += ["--no-playlist"]
+    if o.get("cookies"):
+        cmd += ["--cookies-from-browser", o["cookies"]]
+    cmd += _split_args(o.get("videoArgs") or "")
+    cmd += ["--", job["url"]]
     log.write("$ " + _fmt_cmd(cmd) + "\n")
     log.flush()
     try:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
-                             text=True, encoding="utf-8", errors="replace", **_popen_kwargs())
-    except OSError as e:
-        log.write(f"Could not run ffmpeg: {e}\n")
+                             text=True, encoding="utf-8", errors="replace", env=env, **_popen_kwargs())
+    except OSError:
         return None
-    holder["proc"] = p
-    for line in p.stdout:
-        if line.startswith("out_time_us=") and duration:
-            us = _num(line.split("=", 1)[1])
-            if us is not None:
-                report(min(99.0, round(us / 1e6 * 100 / duration, 1)))
-    rc = p.wait()
-    log.write(f"[ffmpeg exit code {rc}]\n")
-    if rc != 0 or not os.path.exists(out):
+    holder["procs"].append(p)
+    try:
+        out, _ = p.communicate(timeout=600)
+    except subprocess.TimeoutExpired:
+        _kill_tree(p.pid)
         return None
-    if not o.get("gifKeepVideo", False):
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-    return out
+    if p.returncode != 0:
+        return None
+    data = None
+    for line in reversed(out.splitlines()):
+        if line.startswith("{"):
+            try:
+                data = json.loads(line)
+            except ValueError:
+                pass
+            break
+    if not isinstance(data, dict) or data.get("_type") not in ("playlist", "multi_video"):
+        return None
+    return len(data.get("entries") or []), data.get("title")
+
+
+def run_streams(cmds, base, mode, job_dir, log, holder, cancel_flag, env, playlist=None):
+    """Runs one or more downloader processes and merges their output into the job's status.
+
+    Several processes each take every k-th playlist item (-I i::k), so a playlist downloads
+    k items at a time while still showing as one job.
+    """
+    multi = len(cmds) > 1
+    parsers = [OutputParser(mode, base) for _ in cmds]
+    files, errors = [], []
+    lock = threading.Lock()
+    procs = []
+    for i, cmd in enumerate(cmds, 1):
+        log.write(f"$ [{i}] " if multi else "$ ")
+        log.write(_fmt_cmd(cmd) + "\n")
+    log.flush()
+    try:
+        for cmd in cmds:
+            p = subprocess.Popen(
+                cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace", bufsize=1, env=env, cwd=base,
+                **_popen_kwargs(),
+            )
+            procs.append(p)
+            holder["procs"].append(p)
+    except OSError:
+        holder["stop"]()
+        raise
+    if holder["cancel"] or cancel_flag.exists():
+        holder["stop"]()
+
+    def pump(i, p):
+        prefix = f"[{i + 1}] " if multi else ""
+        par = parsers[i]
+        for line in p.stdout:
+            with lock:
+                log.write(prefix + line)
+                nf, ne = len(par.files), len(par.errors)
+                par.feed(line.rstrip("\r\n"))
+                files.extend(par.files[nf:])
+                errors.extend(par.errors[ne:])
+
+    def combine():
+        if not multi:
+            return dict(parsers[0].st)
+        n_items, title = playlist
+        running = [par for par, p in zip(parsers, procs) if p.poll() is None]
+        done = min(n_items, len(files) + len(errors))
+        partial = sum((par.st.get("percent") or 0) / 100.0 for par in running
+                      if par.st.get("message") in ("Downloading", "Processing…"))
+        speed = sum(par.st.get("speed") or 0 for par in running if par.st.get("message") == "Downloading")
+        st = {
+            "title": title or next((par.st["title"] for par in parsers if par.st.get("title")), None),
+            "item": done, "items": n_items, "parallel": len(running),
+            "percent": round(min(99.9, (done + partial) * 100.0 / n_items), 1) if n_items else None,
+            "speed": speed or None, "eta": None, "downloaded": None, "total": None,
+            "message": "Downloading", "skipped": sum(par.skipped for par in parsers),
+            "file_count": len(files), "last_files": files[-5:],
+        }
+        thumb = next((par.st["thumbnail"] for par in parsers if par.st.get("thumbnail")), None)
+        if thumb:
+            st["thumbnail"] = thumb
+        if files:
+            st.update(first_file=files[0], folder=os.path.dirname(files[0]))
+        if not st["title"]:
+            del st["title"]
+        return st
+
+    threads = [threading.Thread(target=pump, args=(i, p), daemon=True) for i, p in enumerate(procs)]
+    for t in threads:
+        t.start()
+    last = None
+    while any(t.is_alive() for t in threads):
+        time.sleep(0.4)
+        if cancel_flag.exists() and not holder["cancel"]:
+            holder["stop"]()
+        with lock:
+            log.flush()
+            st = combine()
+        if st != last:
+            update_status(job_dir, **st)
+            last = st
+    rcs = [p.wait() for p in procs]
+    for i, rc in enumerate(rcs, 1):
+        log.write(f"[{i}] [exit code {rc}]\n" if multi else f"[exit code {rc}]\n")
+    log.flush()
+    st = combine()
+    st.pop("parallel", None)
+    rc = next((r for r in rcs if r != 0), 0)
+    return {"files": files, "errors": errors, "skipped": sum(par.skipped for par in parsers),
+            "st": st, "rc": rc, "cmd": cmds[0]}
 
 
 def run_worker(job_dir):
@@ -990,29 +1342,32 @@ def run_worker(job_dir):
     job = read_json(job_dir / "job.json")
     if not job:
         return 1
-    holder = {"proc": None, "cancel": False}
+    holder = {"procs": [], "cancel": False}
 
     def on_term(signum, frame):
         holder["cancel"] = True
-        p = holder["proc"]
-        if p and p.poll() is None:
-            if IS_WIN:
-                _kill_tree(p.pid)
-            else:
-                try:
-                    os.killpg(p.pid, signal.SIGTERM)
-                except OSError:
-                    pass
+        for p in list(holder["procs"]):
+            if p.poll() is None:
+                if IS_WIN:
+                    _kill_tree(p.pid)
+                else:
+                    try:
+                        os.killpg(p.pid, signal.SIGTERM)
+                    except OSError:
+                        pass
 
+    holder["stop"] = lambda: on_term(None, None)
     cancel_flag = job_dir / "cancel.flag"
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
-    update_status(job_dir, state="running", pid=os.getpid(), started=time.time(),
+    update_status(job_dir, state="running", pid=os.getpid(), started=time.time(), parallel=None,
                   finished=None, message="Starting…", percent=None, speed=None, eta=None)
     log = open(job_dir / "log.txt", "a", encoding="utf-8")
+    if job.get("source") == "convert":
+        return run_convert_job(job_dir, job, holder, log, cancel_flag)
     try:
         cmd, base = build_command(job)
     except Exception as e:  # noqa: BLE001
@@ -1022,47 +1377,42 @@ def run_worker(job_dir):
         schedule()
         return 1
 
-    log.write("$ " + _fmt_cmd(cmd) + "\n")
-    log.flush()
-    parser = OutputParser(job.get("source") or job["mode"], base)
     env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-    try:
-        proc = subprocess.Popen(
-            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace", bufsize=1, env=env, cwd=base,
-            **_popen_kwargs(),
-        )
-    except OSError as e:
-        update_status(job_dir, state="error", finished=time.time(),
-                      message=f"Could not run {cmd[0]}: {e}. Is it installed?")
-        log.write(f"Could not run {cmd[0]}: {e}\n")
-        log.close()
-        schedule()
-        return 1
-    holder["proc"] = proc
-    if holder["cancel"] or cancel_flag.exists():
-        on_term(None, None)
+    cmds, playlist = [cmd], None
+    parallel = playlist_parallel(job)
+    if parallel > 1:
+        update_status(job_dir, message="Reading playlist…")
+        playlist = probe_playlist(job, holder, log, env)
+        if playlist and playlist[0] > 1:
+            k = min(parallel, playlist[0])
+            # cmd ends with ["--", url]; give process i every k-th item starting at i
+            cmds = [cmd[:-2] + ["-I", f"{i}::{k}"] + cmd[-2:] for i in range(1, k + 1)]
+            log.write(f"Playlist with {playlist[0]} items: downloading {k} at a time\n")
+            update_status(job_dir, title=playlist[1] or None, items=playlist[0], item=0)
+        else:
+            playlist = None
 
-    last_write = 0.0
-    for line in proc.stdout:
-        if cancel_flag.exists() and not holder["cancel"]:
-            on_term(None, None)
-        log.write(line)
-        log.flush()
-        important = parser.feed(line.rstrip("\r\n"))
-        now = time.time()
-        if important or now - last_write > 0.5:
-            update_status(job_dir, **parser.st)
-            last_write = now
-    rc = proc.wait()
-    log.write(f"[exit code {rc}]\n")
-    log.flush()
+    if holder["cancel"] or cancel_flag.exists():
+        res = {"files": [], "errors": [], "skipped": 0, "st": {}, "rc": -1, "cmd": cmd}
+        holder["cancel"] = True
+    else:
+        try:
+            res = run_streams(cmds, base, job.get("source") or job["mode"], job_dir, log, holder,
+                              cancel_flag, env, playlist)
+        except OSError as e:
+            update_status(job_dir, state="error", finished=time.time(),
+                          message=f"Could not run {cmd[0]}: {e}. Is it installed?")
+            log.write(f"Could not run {cmd[0]}: {e}\n")
+            log.close()
+            schedule()
+            return 1
+    files, st, rc = res["files"], res["st"], res["rc"]
 
     gif_failed = 0
-    if job["mode"] == "gif" and not holder["cancel"] and not cancel_flag.exists() and parser.files:
+    if job["mode"] == "gif" and not holder["cancel"] and not cancel_flag.exists() and files:
         o = job.get("opts") or {}
-        todo = [f for f in parser.files if f.lower().endswith(GIF_SOURCES)]
-        result = [f for f in parser.files if f not in todo]
+        todo = [f for f in files if f.lower().endswith(GIF_SOURCES)]
+        result = [f for f in files if f not in todo]
         for i, src in enumerate(todo, 1):
             if holder["cancel"] or cancel_flag.exists():
                 holder["cancel"] = True
@@ -1079,14 +1429,15 @@ def run_worker(job_dir):
             else:
                 gif_failed += 1
                 result.append(src)
-        parser.files = result
-        parser.st.update(file_count=len(result), last_files=result[-5:])
+        files = result
+        st.update(file_count=len(result), last_files=result[-5:])
         if result:
-            parser.st["folder"] = os.path.dirname(result[-1])
+            st["folder"] = os.path.dirname(result[-1])
     log.close()
+    write_json(job_dir / "files.json", files)
 
-    final = dict(parser.st, finished=time.time(), speed=None, eta=None, exit_code=rc)
-    n = len(parser.files)
+    final = dict(st, finished=time.time(), speed=None, eta=None, exit_code=rc, parallel=None)
+    n = len(files)
     if holder["cancel"]:
         final.update(state="cancelled", message="Cancelled")
     elif gif_failed:
@@ -1094,15 +1445,16 @@ def run_worker(job_dir):
     elif rc == 0:
         if n:
             final.update(state="done", percent=100.0, message=f"Done · {n} file{'s' if n != 1 else ''}")
-        elif parser.skipped:
-            final.update(state="done", percent=100.0, message="Done · already downloaded" if parser.skipped == 1
-                         else f"Done · all {parser.skipped} files were already downloaded")
+        elif res["skipped"]:
+            final.update(state="done", percent=100.0, message="Done · already downloaded" if res["skipped"] == 1
+                         else f"Done · all {res['skipped']} files were already downloaded")
         else:
             final.update(state="done", percent=100.0, message="Done · nothing new to download")
     elif n:
         final.update(state="done", message=f"Done with errors · {n} file(s) saved, some failed. See log.")
     else:
-        msg = parser.errors[-1] if parser.errors else f"{os.path.basename(cmd[0])} failed (exit code {rc}). See log."
+        errors = res["errors"]
+        msg = errors[-1] if errors else f"{os.path.basename(cmd[0])} failed (exit code {rc}). See log."
         final.update(state="error", message=msg)
     update_status(job_dir, **final)
     if not holder["cancel"]:
@@ -1112,6 +1464,61 @@ def run_worker(job_dir):
             pass
     schedule()
     return 0
+
+
+# --------------------------------------------------------------------------- converting finished downloads
+
+def job_files(d):
+    """Every file a finished job saved, oldest first."""
+    files = read_json(d / "files.json")
+    if not isinstance(files, list):
+        # jobs from before files.json existed: recover the list from the log
+        files = []
+        try:
+            with open(d / "log.txt", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    i = line.find("HFX-FILE ")
+                    if i == 0 or (i > 0 and line[:i].strip().startswith("[")):
+                        files.append(line[i + 9:].rstrip("\r\n"))
+        except OSError:
+            pass
+        st = read_json(d / "status.json", {}) or {}
+        files += [st.get("first_file")] + list(st.get("last_files") or [])
+    seen, out = set(), []
+    for f in files:
+        if isinstance(f, str) and f and f not in seen:
+            seen.add(f)
+            out.append(f)
+    return out
+
+
+def convertible_files(jid):
+    d = safe_job_dir(jid)
+    return [f for f in job_files(d) if f.lower().endswith(CONVERTIBLE_EXT) and os.path.isfile(f)]
+
+
+def start_convert(jid, fmt, keep):
+    fmt = str(fmt or "").lower()
+    if fmt not in CONVERT_FORMATS:
+        raise RuntimeError(f"Can't convert to {fmt or 'that format'}.")
+    d = safe_job_dir(jid)
+    src_job = read_json(d / "job.json") or {}
+    st = read_json(d / "status.json", {}) or {}
+    if st.get("state") in ACTIVE or st.get("state") == "queued":
+        raise RuntimeError("Wait until the download has finished.")
+    files = convertible_files(jid)
+    if not files:
+        raise RuntimeError("No video or audio files found for this download. They may have been moved or deleted.")
+    o = src_job.get("opts") or {}
+    opts = {k: o[k] for k in ("gifWidth", "gifFps", "gifMaxSeconds", "downloadDir") if k in o}
+    opts.update(format=fmt, keepOriginal=bool(keep))
+    title = st.get("title") or src_job.get("title") or src_job.get("url") or "Converted files"
+    new = new_job(src_job.get("url") or "", "convert", opts, f"{title} → {fmt.upper()}",
+                  {"label": src_job.get("site")}, "convert", extra={"inputs": files, "fromJob": jid})
+    if st.get("thumbnail"):
+        update_status(JOBS_DIR / new, thumbnail=st["thumbnail"])
+    schedule()
+    return new
 
 
 # --------------------------------------------------------------------------- native messaging host
@@ -1198,6 +1605,12 @@ def handle(msg):
         return {"log": read_log(str(msg.get("job")))}
     if cmd == "thumb":
         return {"dataUrl": get_thumbnail_data_url(str(msg.get("job")))}
+    if cmd == "convertInfo":
+        files = convertible_files(str(msg.get("job")))
+        return {"count": len(files), "files": [os.path.basename(f) for f in files[:200]],
+                "formats": list(CONVERT_FORMATS), "ffmpeg": bool(shutil.which("ffmpeg"))}
+    if cmd == "convert":
+        return {"ids": [start_convert(str(msg.get("job")), msg.get("format"), msg.get("keep", True))]}
     if cmd == "config":
         with Lock():
             cfg = load_config()

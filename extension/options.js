@@ -17,7 +17,7 @@ function fill(s) {
 
 function readField(input) {
   if (input.type === "checkbox") return input.checked;
-  if (["maxConcurrent", "gifFps", "gifMaxSeconds"].includes(input.name)) return Number(input.value);
+  if (["maxConcurrent", "playlistParallel", "gifFps", "gifMaxSeconds"].includes(input.name)) return Number(input.value);
   return input.value.trim();
 }
 

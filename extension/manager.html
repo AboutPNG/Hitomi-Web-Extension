@@ -70,6 +70,43 @@
     <pre id="log-body"></pre>
   </dialog>
 
+  <dialog id="convert-dialog" class="convert-dlg">
+    <div class="dlg-head">
+      <strong id="convert-title" class="ellipsis">Convert</strong>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="convert-close" aria-label="Close"><span data-icon="cancel"></span></button>
+    </div>
+    <div class="dlg-body">
+      <div class="muted small" id="convert-files">Looking for files…</div>
+      <div class="fmt-group">
+        <span class="fmt-label">Audio</span>
+        <div class="segmented" id="fmt-audio" role="group" aria-label="Audio formats">
+          <button data-fmt="mp3" aria-pressed="true">MP3</button>
+          <button data-fmt="m4a" aria-pressed="false">M4A</button>
+          <button data-fmt="opus" aria-pressed="false">Opus</button>
+          <button data-fmt="flac" aria-pressed="false">FLAC</button>
+          <button data-fmt="wav" aria-pressed="false">WAV</button>
+        </div>
+      </div>
+      <div class="fmt-group">
+        <span class="fmt-label">Video</span>
+        <div class="segmented" id="fmt-video" role="group" aria-label="Video formats">
+          <button data-fmt="mp4" aria-pressed="false">MP4</button>
+          <button data-fmt="mkv" aria-pressed="false">MKV</button>
+          <button data-fmt="webm" aria-pressed="false">WebM</button>
+          <button data-fmt="gif" aria-pressed="false">GIF</button>
+        </div>
+      </div>
+      <div class="muted small" id="convert-hint"></div>
+      <label class="keep"><input type="checkbox" id="convert-keep" checked> Keep the original files</label>
+    </div>
+    <div class="dlg-foot">
+      <span class="spacer"></span>
+      <button class="btn" id="convert-cancel">Cancel</button>
+      <button class="btn primary" id="convert-go" disabled><span data-icon="convert"></span>Convert</button>
+    </div>
+  </dialog>
+
   <div class="drop-hint" id="drop-hint"><div>Drop links to download</div></div>
 
   <script src="lib/settings.js"></script>
